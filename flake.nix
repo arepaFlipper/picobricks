@@ -34,6 +34,11 @@
           gcc-arm-embedded  # ARM toolchain for RP2040 and STM32
           cmake  # CMake build tool
 
+          arduino-cli  # To stick with the picobrics tutorial
+          systemd  # Provides libudev.so.1 for picotool
+          libusb1  # Provides libusb-1.0.so.0 for USB tools
+          udisks2  # Provides udisksctl for auto-mounting Pico drive during upload
+
 
             python3.pkgs.pip
             python3.pkgs.setuptools
@@ -45,6 +50,8 @@
         ];
 
         shellHook = ''
+            export LD_LIBRARY_PATH="${pkgs.systemd}/lib:${pkgs.libusb1}/lib:$LD_LIBRARY_PATH"
+
             echo "[INFO] Setting up Python virtual environment"
             if [ ! -d "env" ]; then
               echo "[INFO] Creating virtual environment in ./env"
