@@ -1,0 +1,4 @@
+default_fqbn: rp2040:rp2040:rpipico
+profiles:
+  pico:
+    fqbn: rp2040:rp2040:rpipico

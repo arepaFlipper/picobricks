@@ -35,6 +35,8 @@
           cmake  # CMake build tool
 
           arduino-cli  # To stick with the picobrics tutorial
+          arduino-language-server  # LSP server for Neovim (bvim)
+          clang-tools  # Provides clangd LSP for C/C++
           systemd  # Provides libudev.so.1 for picotool
           libusb1  # Provides libusb-1.0.so.0 for USB tools
           udisks2  # Provides udisksctl for auto-mounting Pico drive during upload
@@ -51,6 +53,21 @@
 
         shellHook = ''
             export LD_LIBRARY_PATH="${pkgs.systemd}/lib:${pkgs.libusb1}/lib:$LD_LIBRARY_PATH"
+
+            # Auto-initialize Arduino CLI configuration for Neovim (bvim) / arduino-language-server
+            if [ ! -f "$HOME/.arduino15/arduino-cli.yaml" ]; then
+              echo "[INFO] Initializing arduino-cli configuration for Neovim LSP..."
+              arduino-cli config init --dest-dir "$HOME/.arduino15" 2>/dev/null || true
+              arduino-cli config set board_manager.additional_urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json 2>/dev/null || true
+            fi
+
+            export ARDUINO_CLI_CONFIG_FILE="$HOME/.arduino15/arduino-cli.yaml"
+            export ARDUINO_DIRECTORIES_DATA="$HOME/.arduino15"
+
+            # Symlink compile_commands.json for clangd LSP if present in build/
+            if [ -f "build/compile_commands.json" ] && [ ! -f "compile_commands.json" ]; then
+              ln -sf build/compile_commands.json compile_commands.json
+            fi
 
             echo "[INFO] Setting up Python virtual environment"
             if [ ! -d "env" ]; then
