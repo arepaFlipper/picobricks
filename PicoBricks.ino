@@ -12,7 +12,7 @@ float humidity;
 
 void setup() {
   Serial.begin(115200);
-  shtc.begin();                     // also calls Wire.begin() and wakes the sensor
+  shtc.begin();  // also calls Wire.begin() and wakes the sensor
   oled.init();
   oled.clearDisplay();
 }
@@ -23,18 +23,19 @@ void loop() {
 
   Serial.print("Temp: ");
   Serial.print(temperature);
-  Serial.print(" C  Humidity: ");
+  Serial.print(" C  ");
+  Serial.print("Humidity: ");
   Serial.print(humidity);
   Serial.println(" %");
 
-  oled.setTextXY(3, 1);
+  oled.setTextXY(1, 1);
   oled.putString("Temperature: ");
-  oled.setTextXY(4, 3);
+  oled.setTextXY(2, 2);
   oled.putString(String(temperature) + " C  ");
 
-  oled.setTextXY(5, 1);
+  oled.setTextXY(3, 1);
   oled.putString("Humidity: ");
-  oled.setTextXY(6, 3);
+  oled.setTextXY(4, 2);
   oled.putString(String(humidity) + " %  ");
 
   delay(1000);
