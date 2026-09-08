@@ -1,0 +1,13 @@
+# Raspberry Pi RP2040 / RP2350 — allow non-root access for picotool.
+#
+# 2e8a:0003  RP2 Boot   (RP2040 in BOOTSEL mass-storage/PICOBOOT mode)
+# 2e8a:000f  RP2350 Boot
+# 2e8a:0009 / 000a / 00c0 ...  RP2040 running a sketch exposing USB serial or
+#                              the picotool "reset" interface
+#
+# TAG+="uaccess" grants the logged-in local user access via a systemd ACL,
+# which is what lets `picotool load -f` reboot a running board into BOOTSEL
+# without sudo.
+
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0660", GROUP="uucp", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2e8a", MODE="0660", GROUP="uucp", TAG+="uaccess"

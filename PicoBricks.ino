@@ -1,29 +1,41 @@
-#include <Adafruit_NeoPixel.h>
-#define PIN 6
-#define NUMLEDS 1
-#define LIGHT_SENSOR_PIN 27
+#include <Wire.h>
+#include <picobricks.h>
+#include "ACROBOTIC_SSD1306.h"
 
-Adafruit_NeoPixel leds = Adafruit_NeoPixel(NUMLEDS, PIN, NEO_GRB + NEO_KHZ800);
-// 📝 Define the libraries
+// Newer PicoBricks boards (June/July 2024 onward) replaced the DHT11 on GP11
+// with a Sensirion SHTC3 on the I2C bus at address 0x70.
+#define SHTC3_ADDR 0x70
 
-int delayval = 250;  // ⏲️ Delay for half a second
+SHTC3 shtc(SHTC3_ADDR);
+float temperature;
+float humidity;
 
 void setup() {
-  leds.begin();
+  Serial.begin(115200);
+  shtc.begin();                     // also calls Wire.begin() and wakes the sensor
+  oled.init();
+  oled.clearDisplay();
 }
 
 void loop() {
-  int analogValue = analogRead(LIGHT_SENSOR_PIN);
-  for (int idx = 0; idx < NUMLEDS; idx++) {
-    if (analogValue > 200) {
-      // 🎨 pixels.Color takes RGB values, from 0,0,0 up to 255,255,255
-      leds.setPixelColor(idx, leds.Color(255, 255, 255));
-      leds.show();  // 👈🏻 This sends the updated pixel color to the hardware.
-      delay(delayval);
-    } else {
-      leds.setPixelColor(idx, leds.Color(0, 0, 0));  // ⚪ White color code.
-      leds.show();                                   // 👈🏻 THis sends the updated pixel color to the hardware.
-    }
-  }
-  delay(10);
+  temperature = shtc.readTemperature();
+  humidity = shtc.readHumidity();
+
+  Serial.print("Temp: ");
+  Serial.print(temperature);
+  Serial.print(" C  Humidity: ");
+  Serial.print(humidity);
+  Serial.println(" %");
+
+  oled.setTextXY(3, 1);
+  oled.putString("Temperature: ");
+  oled.setTextXY(4, 3);
+  oled.putString(String(temperature) + " C  ");
+
+  oled.setTextXY(5, 1);
+  oled.putString("Humidity: ");
+  oled.setTextXY(6, 3);
+  oled.putString(String(humidity) + " %  ");
+
+  delay(1000);
 }

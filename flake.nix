@@ -78,8 +78,10 @@
             echo "[INFO] Activating virtual environment"
             source env/bin/activate
 
-            echo "[INFO] Installing pyboard.py"
-            pip install pyboard
+            if ! python -c "import pyboard" 2>/dev/null; then
+              echo "[INFO] Installing pyboard.py"
+              pip install pyboard 2>/dev/null || true
+            fi
 
             echo "[READY] MicroPython Pico development environment ready!"
             echo "       - Use pyboard.py to run scripts on your Pico"
