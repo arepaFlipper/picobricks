@@ -24,8 +24,39 @@ Dependencies are managed declaratively via `flake.nix`:
 - **Shell Environment**: Activated via `nix develop` (or `nix develop --command zsh`). Sets `PICO_SDK_PATH` and `LD_LIBRARY_PATH`.
 
 ### Arduino CLI Setup
-- **Core / FQBN**: `rp2040:rp2040:rpipico` (Earle Philhower's `arduino-pico` core).
+- **Core / FQBN**: `rp2040:rp2040:rpipicow:uploadmethod=picotool` (Earle Philhower's `arduino-pico` core).
 - **Board Index URL**: `https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json`.
+
+#### The board is a Pico **W**, not a plain Pico
+It self-reports as MicroPython build `RPI_PICO_W`, `machine` string
+`Raspberry Pi Pico W with RP2040`. Use `rpipicow`. This makes no difference to
+plain GPIO/ADC work, but it matters for `LED_BUILTIN` (which lives on the CYW43
+WiFi chip, **not** GP25) and for anything using WiFi.
+
+#### Why `uploadmethod=picotool` is mandatory here
+The core's *default* uploader is `uf2conv.py`, which deploys by copying the
+`.uf2` to a **mounted** `RPI-RP2` volume — it shells out to `udisksctl mount`
+(see `tools/uf2conv.py`, `get_drives()`). This host has **no udisks2 daemon**
+(no `udisksd` binary, no D-Bus system service, no systemd unit), so nothing ever
+mounts and the upload dies with:
+
+```
+Scanning for RP2040 devices
+No drive to deploy.
+```
+
+Adding `udisks2` to `flake.nix` does **not** fix this — a devShell can only
+supply the `udisksctl` *client*, not the root daemon it talks to. `picotool`
+writes over raw USB and needs no mount, no daemon, and no root.
+
+### Sketch Defaults (`sketch.yaml`)
+`sketch.yaml` pins the FQBN and upload method, so `--fqbn` is no longer needed:
+
+```yaml
+default_fqbn: rp2040:rp2040:rpipicow:uploadmethod=picotool
+```
+
+`arduino-cli compile .` and `arduino-cli upload .` now work with no flags.
 
 ---
 
@@ -36,14 +67,49 @@ Dependencies are managed declaratively via `flake.nix`:
 - Build output directory is explicitly set to `./build/`.
 
 ### Preferred Build & Flash Command (1-Liner)
+Because `sketch.yaml` pins the FQBN and upload method, no flags are needed. The
+board must be in BOOTSEL first — see "Entering BOOTSEL" below.
+
 ```bash
-arduino-cli compile --fqbn rp2040:rp2040:rpipico --output-dir build . && picotool load -f build/PicoBricks.ino.uf2 -x
+arduino-cli upload .
 ```
 
-### Direct Flashing via `picotool`
+### Build and flash explicitly (equivalent, FQBN spelled out)
 ```bash
-picotool load -f build/PicoBricks.ino.uf2 -x
+arduino-cli compile --fqbn rp2040:rp2040:rpipicow --output-dir build . \
+  && picotool load -f build/PicoBricks.ino.uf2 -x
 ```
+
+### Entering BOOTSEL: use the 1200-baud touch, not `picotool -f`
+**`picotool load -f` does not reset this board from a running sketch.** Verified
+on 2026-09-09: with the Arduino sketch running (`2e8a:f00a`), both `picotool
+info -f` and `picotool load -f -x` fail with `No accessible RP-series devices in
+BOOTSEL mode were found`. This is *not* a permissions problem and *not* a missing
+reset interface — both were checked and are fine:
+
+- `/dev/bus/usb/002/0NN` is `root:uucp` mode `0660`, and the user is in `uucp`.
+- The sketch does expose the reset interface: `numif=[3]`, with interface
+  `2-1:1.2` at `class=ff sub=00 proto=01` and no kernel driver bound.
+
+Root cause unresolved. The **1200-baud touch works reliably** (used successfully
+three times in a row), so prefer it unconditionally:
+
+```bash
+nix develop --command python -c "
+import serial, time
+s = serial.Serial('/dev/ttyACM0', 1200); s.dtr = False; time.sleep(0.3); s.close()"
+sleep 3 && arduino-cli upload .
+```
+
+If the board is running **MicroPython** rather than a sketch, the touch does not
+work either (MicroPython does not implement it). Use the REPL instead:
+
+```bash
+nix develop --command mpremote connect /dev/ttyACM0 exec "import machine; machine.bootloader()"
+```
+
+This raises a `serial` traceback as the device disconnects mid-command — that is
+expected and harmless; the board is already in BOOTSEL.
 
 ---
 
@@ -94,11 +160,35 @@ It coexists fine with `ACROBOTIC_SSD1306`, so tutorial OLED code (`oled.setTextX
 
 ---
 
-## 7. Known Environment Issue: RP2040 Fails to Enter BOOTSEL (xHCI Exhaustion)
+## 7. Triage: `No accessible RP-series devices in BOOTSEL mode were found`
 
-### Symptom
-`picotool` reports `No accessible RP-series devices in BOOTSEL mode were found`
-even though the board is plugged in and physically in BOOTSEL. Diagnosis shows:
+**This one error message has at least three distinct causes. Do not reach for the
+reboot first — it only fixes cause (C).** Run this check to tell them apart:
+
+```bash
+for d in /sys/bus/usb/devices/*/; do v=$(cat $d/idVendor 2>/dev/null); \
+  [ "$v" = "2e8a" ] && echo "$(basename $d) pid=[$(cat $d/idProduct)] \
+conf=[$(cat $d/bConfigurationValue)] numif=[$(cat $d/bNumInterfaces)]"; done
+```
+
+| Reading | Cause | Fix |
+|---|---|---|
+| `pid=[0005]`, `conf=[1]` | **(A)** Board is running **MicroPython**, not in BOOTSEL. `picotool -f` cannot reset it and says so: *"appears to be an RP-series MicroPython device not in BOOTSEL mode"*. | `machine.bootloader()` via `mpremote` (§4) |
+| `pid=[f00a]`, `conf=[1]`, `numif=[3]` | **(B)** Board is running an **Arduino sketch**. `picotool -f` fails to reset it here for unknown reasons (§4). | 1200-baud touch (§4) |
+| `conf=[]`, `numif=[]` **both empty** | **(C)** xHCI exhaustion — see below. | Reboot the host |
+| No `2e8a` line at all | Board not enumerating; check the cable (must be a data cable, not charge-only). | — |
+
+Also beware a **false alarm**: an empty-looking `sdX` in `lsblk -f` is probably the
+built-in card reader (`Generic- Multi-Card`, size `0B`, no FSTYPE), not the Pico.
+Drive letters shift between boots. A real BOOTSEL device is unmistakable: a
+**128 MiB** disk with a vfat `sdX1` partition labelled **`RPI-RP2`**, plus
+`/dev/disk/by-id/usb-RPI_RP2_*-part1`. Allow ~2 s after BOOTSEL for udev to
+create those symlinks — checking too early races the partition scan.
+
+### Cause (C): xHCI Exhaustion
+
+`picotool` reports the error even though the board is plugged in and physically
+in BOOTSEL. Diagnosis shows:
 
 ```bash
 # Device is present but NEVER configured:
@@ -123,18 +213,19 @@ cannot be overwritten by any sketch.
 
 ### Related, already-fixed issue: udev permissions
 `/etc/udev/rules.d/99-picotool.rules` is **already installed** (persists across
-reboots; a copy lives at `tools/99-picotool.rules`). Without it, `picotool load -f`
-on a *running* board fails with `unable to connect. Maybe try 'sudo'`, because the
-USB node is `root:root` with no write access for the user.
+reboots; a copy lives at `tools/99-picotool.rules`). Without it, `picotool` on a
+*running* board fails with `unable to connect. Maybe try 'sudo'`, because the USB
+node is `root:root` with no write access for the user.
 
-### Manual BOOTSEL entry (when `picotool load -f` won't reset a running board)
-A 1200-baud touch on the serial port reboots the RP2040 into BOOTSEL:
+Note that the rule being correctly installed is **not** sufficient to make
+`picotool load -f` reset a running sketch — verified 2026-09-09, permissions were
+correct (`root:uucp`, `0660`, user in `uucp`) and `-f` still failed. A distinct
+error message tells the two apart: `unable to connect. Maybe try 'sudo'` means
+permissions; `No accessible RP-series devices in BOOTSEL mode were found` does not.
 
-```bash
-nix develop --command python -c "
-import serial, time
-s = serial.Serial('/dev/ttyACM0', 1200); s.dtr = False; time.sleep(0.3); s.close()"
-```
+### Manual BOOTSEL entry
+See "Entering BOOTSEL" in §4 — the 1200-baud touch for a running sketch, or
+`machine.bootloader()` when the board is running MicroPython.
 
 Physical alternative: unplug, hold **BOOTSEL**, plug in, release.
 
@@ -155,23 +246,27 @@ for d in /sys/bus/usb/devices/*/; do v=$(cat $d/idVendor 2>/dev/null); \
   [ "$v" = "2e8a" ] && echo "$(basename $d) conf=[$(cat $d/bConfigurationValue)] numif=[$(cat $d/bNumInterfaces)]"; done
 ```
 `conf=[1]` means healthy. `conf=[]` means the xHCI problem is back — reboot again.
+See the §7 triage table for the other readings.
 
 **2. Verify the sensor is really an SHTC3 before trusting any reading.**
 Flash the I2C scanner kept at `tools/i2c_scan/`:
 ```bash
 cd tools/i2c_scan
-nix develop /home/arepa/PicoBricks --command arduino-cli compile --fqbn rp2040:rp2040:rpipico --output-dir build .
-nix develop /home/arepa/PicoBricks --command picotool load -f build/i2c_scan.ino.uf2 -x
+nix develop /home/arepa/PicoBricks --command arduino-cli compile --fqbn rp2040:rp2040:rpipicow --output-dir build .
+# put the board in BOOTSEL first (§4), then:
+nix develop /home/arepa/PicoBricks --command picotool load build/i2c_scan.ino.uf2 -x
 sleep 3 && timeout 8 cat /dev/ttyACM0
 ```
 **Expect `0x3C` (OLED) and `0x70` (SHTC3).** If `0x70` is absent, the board is an
 older DHT11 revision and section 6 does not apply — stop and re-diagnose.
 
-**3. Flash the real sketch.**
+**3. Flash the real sketch.** (FQBN and upload method come from `sketch.yaml`.)
 ```bash
 cd /home/arepa/PicoBricks
-nix develop --command arduino-cli compile --fqbn rp2040:rp2040:rpipico --output-dir build . \
-  && nix develop --command picotool load -f build/PicoBricks.ino.uf2 -x
+nix develop --command python -c "
+import serial, time
+s = serial.Serial('/dev/ttyACM0', 1200); s.dtr = False; time.sleep(0.3); s.close()"
+sleep 3 && nix develop --command arduino-cli upload .
 ```
 
 **4. Confirm real readings on serial.**

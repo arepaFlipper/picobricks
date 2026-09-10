@@ -39,7 +39,11 @@
           clang-tools  # Provides clangd LSP for C/C++
           systemd  # Provides libudev.so.1 for picotool
           libusb1  # Provides libusb-1.0.so.0 for USB tools
-          udisks2  # Provides udisksctl for auto-mounting Pico drive during upload
+          # udisks2  # DOES NOT WORK from the flake: this installs the udisksctl
+          # *client* only. Mounting needs the root udisksd daemon on the system
+          # D-Bus, which a devShell cannot provide (verified: no udisksd binary,
+          # no D-Bus service file, no systemd unit on this Arch host). Hence
+          # uploadmethod=picotool in sketch.yaml, which needs no mount at all.
 
 
             python3.pkgs.pip
