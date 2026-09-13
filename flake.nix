@@ -53,6 +53,11 @@
             minicom
             picocom
             screen
+            # Terminal-native replacements for the MicroBlocks graph monitor
+            # (Graphic_Monitor_Project.md). ttyplot = live scrolling chart,
+            # gnuplot = saved PNG/SVG of a captured run.
+            ttyplot
+            gnuplot
         ];
 
         shellHook = ''

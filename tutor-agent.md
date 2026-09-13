@@ -231,49 +231,81 @@ Physical alternative: unplug, hold **BOOTSEL**, plug in, release.
 
 ---
 
-## 8. Resume Checklist (after a reboot)
+## 8. Current Work: Graphic Monitor (potentiometer → PWM LED)
 
-Work in progress: migrating the thermometer chapter from DHT11 to SHTC3.
-`PicoBricks.ino` has **already been rewritten and compiles clean** — it just has
-not been flashed yet.
+**Chapter:** Graphic Monitor. Reads the potentiometer on **GP26** and writes it
+as a PWM duty cycle to the red LED on **GP7**, printing each value over serial.
+Vendor reference: `Software/Activities/Graphic Monitor/`.
 
-Run these in order from `/home/arepa/PicoBricks`:
+Two implementations, both matching the vendor code, **mutually exclusive on the
+board** (they share flash — flashing one erases the other):
 
-**1. Confirm the board enumerated properly this time.**
+| File | Language | Prints | Range |
+|---|---|---|---|
+| `main.py` | MicroPython | `Potentiometer value: 41234` | 0–65535 (`read_u16`) |
+| `PicoBricks.ino` | Arduino C++ | `162` (bare) | 0–255 (`map` to `analogWrite`) |
+
+Full step-by-step for both: **`Graphic_Monitor_Project.md`**. Short version below.
+
+> The DHT11 → SHTC3 thermometer migration is **parked** — `PicoBricks.ino` was
+> replaced by this chapter's sketch before that work was flashed. The board
+> revision facts in §6 remain valid for whenever it resumes.
+
+Run from `/home/arepa/PicoBricks`, inside `nix develop`.
+
+**1. Confirm the board enumerated, and see which runtime is on it.**
 ```bash
-ls /dev/ttyACM*   # expect /dev/ttyACM0 (board running its last sketch)
 for d in /sys/bus/usb/devices/*/; do v=$(cat $d/idVendor 2>/dev/null); \
-  [ "$v" = "2e8a" ] && echo "$(basename $d) conf=[$(cat $d/bConfigurationValue)] numif=[$(cat $d/bNumInterfaces)]"; done
+  [ "$v" = "2e8a" ] && echo "$(basename $d) pid=[$(cat $d/idProduct)] \
+conf=[$(cat $d/bConfigurationValue)] numif=[$(cat $d/bNumInterfaces)]"; done
 ```
-`conf=[1]` means healthy. `conf=[]` means the xHCI problem is back — reboot again.
-See the §7 triage table for the other readings.
+`conf=[1]` is healthy; `conf=[]` means the xHCI problem is back — reboot.
+`pid=[0005]` = MicroPython, `pid=[f00a]` = Arduino sketch, `pid=[0003]` = BOOTSEL.
+See the §7 triage table.
 
-**2. Verify the sensor is really an SHTC3 before trusting any reading.**
-Flash the I2C scanner kept at `tools/i2c_scan/`:
+**2. Enter BOOTSEL** — method depends on what is *currently* running (§4):
 ```bash
-cd tools/i2c_scan
-nix develop /home/arepa/PicoBricks --command arduino-cli compile --fqbn rp2040:rp2040:rpipicow --output-dir build .
-# put the board in BOOTSEL first (§4), then:
-nix develop /home/arepa/PicoBricks --command picotool load build/i2c_scan.ino.uf2 -x
-sleep 3 && timeout 8 cat /dev/ttyACM0
-```
-**Expect `0x3C` (OLED) and `0x70` (SHTC3).** If `0x70` is absent, the board is an
-older DHT11 revision and section 6 does not apply — stop and re-diagnose.
-
-**3. Flash the real sketch.** (FQBN and upload method come from `sketch.yaml`.)
-```bash
-cd /home/arepa/PicoBricks
-nix develop --command python -c "
+# from an Arduino sketch:
+python -c "
 import serial, time
 s = serial.Serial('/dev/ttyACM0', 1200); s.dtr = False; time.sleep(0.3); s.close()"
-sleep 3 && nix develop --command arduino-cli upload .
+
+# from MicroPython (the serial traceback it prints is success, not failure):
+mpremote connect /dev/ttyACM0 exec "import machine; machine.bootloader()"
+```
+Confirm `pid=[0003]` before continuing. **Do not wait for a drive in `lsblk`** —
+the `picotool` uploader writes over raw USB and never mounts one.
+
+**3a. Flash MicroPython + `main.py`:**
+```bash
+picotool load RPI_PICO_W-20260824-v1.29.0.uf2 -x
+sleep 3
+mpremote connect /dev/ttyACM0 fs cp main.py :main.py
+mpremote connect /dev/ttyACM0 reset
 ```
 
-**4. Confirm real readings on serial.**
+**3b. …or flash the Arduino sketch** (FQBN and upload method from `sketch.yaml`):
 ```bash
-sleep 3 && timeout 8 cat /dev/ttyACM0
+arduino-cli compile . && arduino-cli upload .
 ```
-Expect e.g. `Temp: 24.31 C  Humidity: 41.85 %` — **not** `inf` or `nan`.
+
+**4. Confirm readings on serial.**
+```bash
+sleep 3 && timeout 8 python -c "
+import serial, time
+s = serial.Serial('/dev/ttyACM0', 9600, timeout=2); s.dtr = True; time.sleep(1)
+[print(s.readline().decode(errors='replace').strip()) for _ in range(8)]"
+```
+Values must **change as the potentiometer turns**. A constant value means the
+knob is at an end stop or the pot is not seated.
+
+**5. Plot it** — see "Watching the graph in the terminal" in
+`Graphic_Monitor_Project.md`. Both sketches sample at **10 Hz**
+(`sleep(0.1)` / `delay(100)`), verified at 10.0 Hz on the wire:
+
+```bash
+feed | ttyplot -s 65535 -t "Potentiometer" -u raw   # main.py; use -s 255 for the .ino
+```
 
 ### Notes for the agent
 - Tools are **not** on `PATH` outside the Nix shell. Always prefix with
@@ -284,3 +316,8 @@ Expect e.g. `Temp: 24.31 C  Humidity: 41.85 %` — **not** `inf` or `nan`.
 - `lsusb` is not installed; enumerate USB via `/sys/bus/usb/devices/` instead.
 - `dmesg`/`journalctl -k` are restricted for this user — rely on sysfs for
   USB diagnosis.
+- `/dev/ttyACM0` is claimed **exclusively**. Only one reader at a time — a
+  second one fails with `Resource busy`. Close the plotter before flashing.
+- `ttyplot` and `gnuplot` are in `flake.nix` for terminal graphing. The vendor
+  chapter's graph monitor is MicroBlocks-only; there is no CLI plotter in
+  `arduino-cli`, and Thonny's plotter is GUI-only.
