@@ -321,3 +321,56 @@ feed | ttyplot -s 65535 -t "Potentiometer" -u raw   # main.py; use -s 255 for th
 - `ttyplot` and `gnuplot` are in `flake.nix` for terminal graphing. The vendor
   chapter's graph monitor is MicroBlocks-only; there is no CLI plotter in
   `arduino-cli`, and Thonny's plotter is GUI-only.
+
+---
+
+## 9. PicoBricks Pinout Reference
+
+Every value below is **verified against source in this repo**, not from memory.
+Primary source: `Software/Arduino Test Code/V2/Picobricks.ino` (the vendor's own
+V2 board test), cross-checked against the vendor MicroPython in
+`Software/Pre-Installed Code/PicoBricks_V2/Pico/main.py` and the installed
+`PicoBricks-for-RPico` library.
+
+### On-board peripherals
+
+| Peripheral | GPIO | Direction | Vendor `#define` | Notes |
+|---|---|---|---|---|
+| IR receiver | **GP0** | in | `IR_PIN 0` | `IRPico ir(IR_PIN)` |
+| WS2812 RGB LED | **GP6** | out | `RGB_PIN 6` | **Only 1 pixel** (`RGB_COUNT 1`) |
+| Red LED | **GP7** | out | `LED_PIN 7` | PWM-capable — used by Graphic Monitor |
+| Button | **GP10** | in | `BUTTON_PIN 10` | Reads `HIGH` when pressed |
+| Relay | **GP12** | out | `RELAY_PIN 12` | |
+| Buzzer | **GP20** | out | `BUZZER_PIN 20` | Passive — drive with `tone()` |
+| Potentiometer | **GP26** | analog in | `POT_PIN 26` | ADC0 |
+| LDR (light sensor) | **GP27** | analog in | `LDR_PIN 27` | ADC1 |
+
+### I²C bus (I²C0 — SDA `GP4`, SCL `GP5`)
+
+Confirmed two ways: `variants/rpipicow/pins_arduino.h` has
+`PIN_WIRE0_SDA (4u)` / `PIN_WIRE0_SCL (5u)`, and the vendor MicroPython opens
+`I2C(0, scl=Pin(5), sda=Pin(4))`. So plain `Wire.begin()` is already correct —
+no pin arguments needed.
+
+| Device | Address | Notes |
+|---|---|---|
+| SSD1306 OLED, 128×64 | `0x3C` | |
+| SHTC3 temp/humidity | `0x70` | **V2 boards only** — see §6 |
+| Motor driver (DC + servo) | `0x22` | `picobricks.cpp:524`; command `0x26` = DC |
+
+### Pins that are *not* what you would guess
+
+- **`D0`–`D29` and `A0`–`A3` are already taken.** The rp2040 core defines them as
+  pin-number constants. A bare `D5` in a sketch is digital pin 5, not the note —
+  this breaks musical code with `conflicting declaration`. Prefix note constants
+  (`NOTE_D5`), as `PicoBricks.ino` does.
+- **`LED_BUILTIN` is not GP25** on this board. It is on the CYW43 WiFi chip
+  (§3). GP25 is the built-in LED on a *plain* Pico only.
+- **GP11 was the DHT11** on V1 boards. On this V2 board it is unused — the sensor
+  moved to I²C (§6).
+- ADC mapping: GP26 = ADC0, GP27 = ADC1, GP28 = ADC2.
+
+### Currently in use by `PicoBricks.ino` (Mario chapter)
+
+`GP6` (RGB), `GP10` (button), `GP20` (buzzer), `GP26` (potentiometer), plus
+`GP4`/`GP5` for the OLED.
