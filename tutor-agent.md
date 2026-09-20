@@ -176,7 +176,8 @@ conf=[$(cat $d/bConfigurationValue)] numif=[$(cat $d/bNumInterfaces)]"; done
 | `pid=[0005]`, `conf=[1]` | **(A)** Board is running **MicroPython**, not in BOOTSEL. `picotool -f` cannot reset it and says so: *"appears to be an RP-series MicroPython device not in BOOTSEL mode"*. | `machine.bootloader()` via `mpremote` (§4) |
 | `pid=[f00a]`, `conf=[1]`, `numif=[3]` | **(B)** Board is running an **Arduino sketch**. `picotool -f` fails to reset it here for unknown reasons (§4). | 1200-baud touch (§4) |
 | `conf=[]`, `numif=[]` **both empty** | **(C)** xHCI exhaustion — see below. | Reboot the host |
-| No `2e8a` line at all | Board not enumerating; check the cable (must be a data cable, not charge-only). | — |
+| No `2e8a` line at all, **and other devices on the same controller are also missing** | **(D)** The whole xHCI controller has stopped enumerating. | Rebind `xhci_hcd` — see below |
+| No `2e8a` line at all, but other USB devices are fine | Board not enumerating; check the cable (must be a data cable, not charge-only). | — |
 
 Also beware a **false alarm**: an empty-looking `sdX` in `lsblk -f` is probably the
 built-in card reader (`Generic- Multi-Card`, size `0B`, no FSTYPE), not the Pico.
@@ -184,6 +185,50 @@ Drive letters shift between boots. A real BOOTSEL device is unmistakable: a
 **128 MiB** disk with a vfat `sdX1` partition labelled **`RPI-RP2`**, plus
 `/dev/disk/by-id/usb-RPI_RP2_*-part1`. Allow ~2 s after BOOTSEL for udev to
 create those symlinks — checking too early races the partition scan.
+
+### Cause (D): Whole xHCI controller stopped enumerating — **rebind, do not reboot**
+
+Symptom: no `2e8a` device *and* other things that live on the same controller
+(e.g. the built-in card reader) have also disappeared. `lsblk -f` shows neither,
+and `/dev/serial/by-id/` does not exist. Verified 2026-09-18.
+
+There is **no service to restart.** `systemd-udevd` only reacts to devices the
+kernel has already enumerated; here the kernel produces no device at all, so
+udev/udisks/anything else cannot help. Rebooting works only because it resets
+the xHCI controller — which can be done directly:
+
+**1. Find the controller and check what else is on it** (anything attached will
+be yanked, so make sure your keyboard is not one of them):
+
+```bash
+ls -l /sys/bus/pci/drivers/xhci_hcd/ | grep '0000:'          # usually 0000:00:14.0
+for h in /sys/bus/usb/devices/usb*; do \
+  echo "$(basename $h) -> $(readlink -f $h | sed 's|/usb[0-9]*$||')"; done
+find /sys/devices/pci0000:00/0000:00:14.0/ -maxdepth 3 -name "[0-9]-[0-9]*" -printf "%f "; echo
+```
+
+On this laptop `0000:00:14.0` hosts `usb2` + `usb4`, while the webcam, Bluetooth
+and internal hubs sit on the **EHCI** controllers `0000:00:1a.0` (`usb1`) and
+`0000:00:1d.0` (`usb3`) — so they are unaffected. If the find prints only
+`2-0:1.0 4-0:1.0` (the root-hub interfaces), nothing real is attached and the
+rebind is free.
+
+**2. Rebind:**
+
+```bash
+  sudo sh -c 'echo -n 0000:00:14.0 > /sys/bus/pci/drivers/xhci_hcd/unbind; sleep 2; echo -n 0000:00:14.0 > /sys/bus/pci/drivers/xhci_hcd/bind' # 🤯
+```
+
+**3. If that is not enough**, remove and rescan the PCI device:
+
+```bash
+sudo sh -c 'echo 1 > /sys/bus/pci/devices/0000:00:14.0/remove; sleep 2; echo 1 > /sys/bus/pci/rescan'
+```
+
+⚠️ **The board comes back *not* in BOOTSEL.** Unbinding drops port power, and
+BOOTSEL only survives until reset — so the RP2040 power-cycles and boots its
+application. Expect `pid=[0005]` (MicroPython), not `pid=[0003]`. That is
+success. Re-enter BOOTSEL with `machine.bootloader()` per §4.
 
 ### Cause (C): xHCI Exhaustion
 
@@ -207,9 +252,11 @@ re-enumerations. The RP2040 is fine — its descriptors read back perfectly
 interface). Replugging does **not** help; `devnum` just keeps climbing.
 
 ### Fix
-**Reboot the host machine.** This resets the xHCI controller. Nothing needs to be
-done to the board — it is not bricked. BOOTSEL lives in the RP2040's mask ROM and
-cannot be overwritten by any sketch.
+**Try the cause-(D) `xhci_hcd` rebind first** — it resets the same controller a
+reboot would, without losing your session. Reboot only if the rebind and the
+PCI remove/rescan both fail. Nothing needs to be done to the board either way —
+it is not bricked. BOOTSEL lives in the RP2040's mask ROM and cannot be
+overwritten by any sketch.
 
 ### Related, already-fixed issue: udev permissions
 `/etc/udev/rules.d/99-picotool.rules` is **already installed** (persists across
