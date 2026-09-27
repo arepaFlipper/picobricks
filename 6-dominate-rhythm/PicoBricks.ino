@@ -1,6 +1,22 @@
 #include <Wire.h>
 #include <Adafruit_NeoPixel.h>
 #include "ACROBOTIC_SSD1306.h"
+#include "ringtones/ringtone.h"
+
+// 🎵 The song, embedded verbatim at compile time and parsed at boot.
+//    ringtones/mario_bros.json is the only place the melody is written down —
+//    MicroPython reads that same file. Edit the .json, recompile, done.
+//
+// ⚠️ The path is relative to the *sketch* folder, and a sketch can only reach
+//    its own folder and subfolders. "../ringtones/..." does NOT work under
+//    arduino-cli, which compiles from a copied build directory — so this file
+//    expects ringtones/ beside it, exactly as in the repo root.
+static const char MARIO_JSON[] = {
+#embed "ringtones/mario_bros.json"
+  , '\0'
+};
+
+Ringtone song;
 
 int buzzer = 20;         // 📢 Use the buzzer in pin 20
 int potentiometer = 26;  // 🎛️ Use Potentiometer knob in Pin 26
@@ -8,63 +24,6 @@ int button = 10;         // 🔘 Use Button in Pin 10
 int rgb_pin = 6;         // 🌈 The single WS2812 RGB LED lives on GP6
 
 Adafruit_NeoPixel rgb(1, rgb_pin, NEO_GRB + NEO_KHZ800);  // 🌈 One pixel on the board
-
-// 🎵 A note is its name, its frequency, and the colour it lights up, kept
-//    together so they can never drift apart. Adding a note here is the only
-//    place a note is defined.
-//    Names are padded to 3 characters so a short name always fully overwrites
-//    the previous one on the OLED — no leftover pixels, no clearing needed.
-struct Note {
-  const char* name;
-  int freq;
-  uint8_t r, g, b;
-};
-
-// ⚠️ These MUST be prefixed. The rp2040 core already defines D0..D29 (and A0..A3)
-//    as pin numbers, so a bare `D5` here is the digital-pin constant, not a note.
-//    Colour follows the pitch letter, so the same note is always the same colour.
-const Note NOTE_REST = { "-- ", 0, 0, 0, 0 };       // 🤫 Silence, LED off
-const Note NOTE_E4 = { "E4 ", 330, 255, 200, 0 };   // 🎵 Mi  — yellow
-const Note NOTE_G4 = { "G4 ", 392, 0, 180, 255 };   // 🎵 Sol — cyan
-const Note NOTE_A4 = { "A4 ", 440, 0, 40, 255 };    // 🎵 La  — blue
-const Note NOTE_AS4 = { "A#4", 466, 255, 0, 180 };  // 🎵 La# — magenta
-const Note NOTE_B4 = { "B4 ", 494, 150, 0, 255 };   // 🎵 Si  — violet
-const Note NOTE_C5 = { "C5 ", 523, 255, 0, 0 };     // 🎵 Do  — red
-const Note NOTE_D5 = { "D5 ", 587, 255, 90, 0 };    // 🎵 Re  — orange
-const Note NOTE_E5 = { "E5 ", 659, 255, 200, 0 };   // 🎵 Mi  — yellow
-const Note NOTE_F5 = { "F5 ", 698, 0, 255, 0 };     // 🎵 Fa  — green
-const Note NOTE_G5 = { "G5 ", 784, 0, 180, 255 };   // 🎵 Sol — cyan
-const Note NOTE_A5 = { "A5 ", 880, 0, 40, 255 };    // 🎵 La  — blue
-
-// 🍄 Super Mario Bros. — opening phrase of the overworld theme.
-// Each note in melody[] pairs index-for-index with its length in note_lengths[].
-const Note melody[] = {
-  NOTE_E5, NOTE_E5, NOTE_REST, NOTE_E5, NOTE_REST, NOTE_C5, NOTE_E5, NOTE_REST,  // 🎼 bar 1
-  NOTE_G5, NOTE_REST, NOTE_G4, NOTE_REST,                                        // 🎼 bar 2
-  NOTE_C5, NOTE_REST, NOTE_G4, NOTE_REST, NOTE_E4, NOTE_REST,                    // 🎼 bar 3
-  NOTE_A4, NOTE_REST, NOTE_B4, NOTE_REST, NOTE_AS4, NOTE_A4,                     // 🎼 bar 4
-  NOTE_G4, NOTE_E5, NOTE_G5, NOTE_A5, NOTE_REST, NOTE_F5, NOTE_G5, NOTE_REST,    // 🎼 bar 5
-  NOTE_E5, NOTE_REST, NOTE_C5, NOTE_D5, NOTE_B4, NOTE_REST                       // 🎼 bar 6
-};
-
-// ⏱️ Half speed: every value is double the original transcription, so the song
-//    plays twice as slow at every one of the knob's 8 positions. The knob still
-//    divides these, so the steps are unchanged — only the base tempo moved.
-const int note_lengths[] = {
-  300, 300, 300, 300, 300, 300, 300, 300,  // 🎼 bar 1
-  300, 900, 300, 900,                      // 🎼 bar 2
-  600, 300, 600, 300, 600, 300,            // 🎼 bar 3
-  300, 300, 300, 300, 300, 600,            // 🎼 bar 4
-  200, 200, 200, 300, 300, 200, 300, 300,  // 🎼 bar 5
-  300, 300, 200, 200, 300, 600             // 🎼 bar 6
-};
-
-const int note_count = sizeof(melody) / sizeof(melody[0]);  // 🔢 Stays correct if you edit the song
-
-// 🛡️ Catch a mismatched edit at compile time instead of running off the end
-//    of note_lengths[] at 2 a.m. wondering why the song got weird.
-static_assert(sizeof(melody) / sizeof(melody[0]) == sizeof(note_lengths) / sizeof(note_lengths[0]),
-              "melody[] and note_lengths[] must have the same number of entries");
 
 /*  🔠 Double-size text
     The ACROBOTIC library only ships font8x8 and font5x7 and has no scaling, so
@@ -117,6 +76,16 @@ void setup() {
   pinMode(buzzer, OUTPUT);        // 📢 Set the buzzer as output
   pinMode(potentiometer, INPUT);  // 🎛️ Set the potentiometer as input
   pinMode(button, INPUT);         // 🔘 Set the button as input
+
+  // 🛡️ Parse once, here — a malformed .json should surface at boot, not on
+  //    the first button press with the screen already cleared.
+  if (!song.begin(MARIO_JSON)) {
+    oled.setTextXY(0, 0);
+    oled.putString("Ringtone error:");
+    oled.setTextXY(2, 0);
+    oled.putString(song.error());
+    while (true) delay(1000);  // ⛔ Nothing else will work; stop here
+  }
 }
 
 void loop() {
@@ -136,7 +105,7 @@ void loop() {
 
     int shown_speed = -1;  // 🖥️ Which speed value is currently on screen
 
-    for (int i = 0; i < note_count; i++) {  // 🎶 One tone()/delay() pair, reused for every note
+    for (int i = 0; i < song.count(); i++) {  // 🎶 One tone()/delay() pair, reused for every note
       // 🎛️ Re-read the knob every note, so turning it mid-song changes the
       //    tempo as you turn. Reading it once before the loop would freeze the
       //    speed for the whole 38 notes.
@@ -149,17 +118,19 @@ void loop() {
         shown_speed = live_speed;
       }
 
-      if (melody[i].freq == 0) {  // 🤫 A rest: go quiet and dark, keep the name on screen
+      const RingtoneNote& note = song[i];
+
+      if (note.freq == 0) {  // 🤫 A rest: go quiet and dark, keep the name on screen
         noTone(buzzer);
         rgb.clear();
         rgb.show();
       } else {
-        drawBigString(4, 5, melody[i].name);                          // 🔠 Big note name, centred
-        rgb.setPixelColor(0, melody[i].r, melody[i].g, melody[i].b);  // 🌈 Colour for this pitch
+        drawBigString(4, 5, note.name);                   // 🔠 Big note name, centred
+        rgb.setPixelColor(0, note.r, note.g, note.b);     // 🌈 Colour for this pitch
         rgb.show();
-        tone(buzzer, melody[i].freq);  // 📢 …and sound it
+        tone(buzzer, note.freq);  // 📢 …and sound it
       }
-      delay(note_lengths[i] / (live_speed + 1));  // ⏱️ Higher speed = shorter notes = faster song
+      delay(note.ms / (live_speed + 1));  // ⏱️ Higher speed = shorter notes = faster song
     }
 
     oled.clearDisplay();  // 📺 Clear the screen

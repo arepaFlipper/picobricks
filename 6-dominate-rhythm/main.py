@@ -3,6 +3,10 @@ from utime import sleep, sleep_us
 import framebuf
 from picobricks import SSD1306_I2C, WS2812
 
+# 🎵 Reads ringtones/mario_bros.json at runtime. On the board the package is
+#    copied to /ringtones, which is already on sys.path — no path fiddling.
+from ringtones import load
+
 # 🖥️ Define the width and height of the screen
 WIDTH, HEIGHT = 128, 64
 
@@ -67,50 +71,10 @@ buzzer = PWM(Pin(20))                    # 📢 Initialize the buzzer in pin 20
 
 OFF = (0, 0, 0)
 
-# 🎵 A note is its name, its frequency, and the colour it lights up, kept
-#    together so they can never drift apart. Adding a note here is the only
-#    place a note is defined. Colour follows the pitch letter, so the same
-#    note is always the same colour.
-REST = ("-- ", 0, OFF)                 # 🤫 Silence, LED off
-E4 = ("E4 ", 330, (255, 200, 0))       # 🎵 Mi  — yellow
-G4 = ("G4 ", 392, (0, 180, 255))       # 🎵 Sol — cyan
-A4 = ("A4 ", 440, (0, 40, 255))        # 🎵 La  — blue
-AS4 = ("A#4", 466, (255, 0, 180))      # 🎵 La# — magenta
-B4 = ("B4 ", 494, (150, 0, 255))       # 🎵 Si  — violet
-C5 = ("C5 ", 523, (255, 0, 0))         # 🎵 Do  — red
-D5 = ("D5 ", 587, (255, 90, 0))        # 🎵 Re  — orange
-E5 = ("E5 ", 659, (255, 200, 0))       # 🎵 Mi  — yellow
-F5 = ("F5 ", 698, (0, 255, 0))         # 🎵 Fa  — green
-G5 = ("G5 ", 784, (0, 180, 255))       # 🎵 Sol — cyan
-A5 = ("A5 ", 880, (0, 40, 255))        # 🎵 La  — blue
-
-# 🍄 Super Mario Bros. — opening phrase of the overworld theme.
-# Each note in melody pairs index-for-index with its length in note_lengths.
-melody = [
-    E5, E5, REST, E5, REST, C5, E5, REST,  # 🎼 bar 1
-    G5, REST, G4, REST,                    # 🎼 bar 2
-    C5, REST, G4, REST, E4, REST,          # 🎼 bar 3
-    A4, REST, B4, REST, AS4, A4,           # 🎼 bar 4
-    G4, E5, G5, A5, REST, F5, G5, REST,    # 🎼 bar 5
-    E5, REST, C5, D5, B4, REST,            # 🎼 bar 6
-]
-
-# ⏱️ Half speed: every value is double the original transcription, so the song
-#    plays twice as slow at every one of the knob's 8 positions. The knob still
-#    divides these, so the steps are unchanged — only the base tempo moved.
-note_lengths = [
-    300, 300, 300, 300, 300, 300, 300, 300,  # 🎼 bar 1
-    300, 900, 300, 900,                      # 🎼 bar 2
-    600, 300, 600, 300, 600, 300,            # 🎼 bar 3
-    300, 300, 300, 300, 300, 600,            # 🎼 bar 4
-    200, 200, 200, 300, 300, 200, 300, 300,  # 🎼 bar 5
-    300, 300, 200, 200, 300, 600,            # 🎼 bar 6
-]
-
-# 🛡️ The Arduino version catches this at compile time with static_assert.
-#    Python has no such thing, so fail loudly at import instead of running off
-#    the end of note_lengths and wondering why the song got weird.
-assert len(melody) == len(note_lengths), "melody and note_lengths must be the same length"
+# 🎵 The song, loaded from JSON. Each note carries its own duration, so the
+#    old parallel melody/note_lengths arrays — and the assert that kept them
+#    honest — are gone: they can no longer fall out of sync.
+song = load("mario_bros")
 
 NOTE_X, NOTE_Y, SCALE = 40, 32, 2  # 🔠 3 chars × 8 px × 2 = 48 px wide, centred in 128
 SPEED_Y = 52                       # 🎛️ Live speed readout, below the big note
@@ -155,7 +119,7 @@ def play_song(rithm=None):
     shown = None        # 🖥️ Which note name is currently on screen
     shown_speed = None  # 🖥️ Which speed value is currently on screen
 
-    for (name, freq, colour), length in zip(melody, note_lengths):
+    for name, freq, colour, length in song.notes:
         # 🎛️ Sample the knob per note, so the tempo tracks your hand live
         speed = read_speed() if rithm is None else rithm
 
