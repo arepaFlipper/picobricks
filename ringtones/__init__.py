@@ -1,14 +1,17 @@
 """🎵 Ringtones, loaded from JSON at runtime.
 
 Each ringtone is one `<name>.json` file in this folder — that file is the single
-source of truth. MicroPython reads it directly (here); Arduino can't, so
-`generate.py` compiles the same JSON into a `<name>.h` of flash constants.
-Edit the JSON, never the generated header.
+source of truth, and nothing is generated from it. MicroPython reads it directly
+(here); a sketch embeds the same bytes at compile time with `#embed` and parses
+them at boot via `ringtone.h`. Editing the .json is all it takes to change the
+tune on either side.
 
     from ringtones import load
     tune = load("mario_bros")
     for name, freq, colour, ms in tune.notes:
         ...
+
+Available: mario_bros, mario_lose_a_life, one_up, correct, wrong.
 """
 
 import json

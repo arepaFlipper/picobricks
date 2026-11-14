@@ -1,0 +1,25 @@
+{
+  "title": "1-UP",
+  "description": "Super Mario Bros. extra life - a fast rising arpeggio, used here to mark the speed going up",
+
+  "palette": {
+    "C": [255,   0,   0],
+    "D": [255,  90,   0],
+    "E": [255, 200,   0],
+    "G": [  0, 180, 255]
+  },
+
+  "pitches": {
+    "E5":   659,
+    "G5":   784,
+    "C6":  1047,
+    "D6":  1175,
+    "E6":  1319,
+    "G6":  1568
+  },
+
+  "notes": [
+    ["E5", 100], ["G5", 100], ["E6", 100],
+    ["C6", 100], ["D6", 100], ["G6", 220]
+  ]
+}
