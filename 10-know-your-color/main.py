@@ -64,7 +64,7 @@ SPEEDUP_EVERY = 6#🏃 right choices between each speed increase
 #    ADC on a thumb-sized dial cannot be aimed any finer than that.
 SPEED_STEPS = 10
 
-POINTS_PER_LEVEL = 10#🏆 a hit on level n is worth this much times n
+POINTS_START = 10#🏆 what a hit pays on level 1, before any level-up compounds it
 
 MIN_ROUND_MS = 450#🛡️ floor: below this the button cannot be hit in time
 GAP_MS = 220#🌑 dark pause between rounds
@@ -349,34 +349,55 @@ def play_game():
     lost = 0
     hits = 0
     round_ms = ROUND_MS
+    points = POINTS_START
 
     while lost < LIVES:
         level = level_of(hits)
         result, word = play_round(round_ms, HEARTS - lost, score, level)
 
         if result == "hit":
-            # 🏆 Ten points a level: the late rounds are the tight ones, so they
-            #    should pay more than the opening ones did. Scored at the level
-            #    the round was PLAYED at, before any level-up this hit triggers.
-            score += POINTS_PER_LEVEL * level
+            # 🏆 Paid at the level the round was PLAYED at, before any level-up
+            #    this same hit triggers.
+            score += points
             hits += 1
 
             climbed = level_of(hits) != level
             draw(word, HEARTS - lost, score, level_of(hits))#🔢 points, then chime
             play(correct_tune)
 
-            # 🏃 On each level-up the rounds shorten by whatever the knob is
-            #    asking for, compounding - so the game keeps leaning on you
-            #    instead of settling at one harder speed. The 1-UP marks it
-            #    because it CLIMBS: a falling run reads as losing something,
-            #    which is the wrong thing to hear for a reward. Gated on being
-            #    above the floor, since once there nothing changes and a sound
-            #    meaning "that got faster" should stay honest.
-            if climbed and round_ms > MIN_ROUND_MS:
-                round_ms = round_ms * (100 - speed_boost_pct()) // 100
-                if round_ms < MIN_ROUND_MS:
-                    round_ms = MIN_ROUND_MS
-                play(one_up_tune)
+            if climbed:
+                # 🎛️ ONE knob reading, driving both the pace and the pay. Read
+                #    twice and a dial moving between the two calls could shorten
+                #    the round by 20% while paying for 30%.
+                boost = speed_boost_pct()
+
+                # 🏃 The rounds shorten by what the knob asks, compounding - so
+                #    the game keeps leaning on you instead of settling at one
+                #    harder speed. The 1-UP marks it because it CLIMBS: a
+                #    falling run reads as losing something, which is the wrong
+                #    thing to hear for a reward. Gated on being above the floor,
+                #    since once there nothing changes and a sound meaning "that
+                #    got faster" should stay honest.
+                if round_ms > MIN_ROUND_MS:
+                    round_ms = round_ms * (100 - boost) // 100
+                    if round_ms < MIN_ROUND_MS:
+                        round_ms = MIN_ROUND_MS
+                    play(one_up_tune)
+
+                # 🏆 ...and the pay climbs by that SAME ratio, so a level that
+                #    demanded twice the speed is worth twice as much: +100%
+                #    doubles a hit, +50% takes it to 1.5x, +10% to 1.1x.
+                #    Compounds off the previous level rather than off level 1.
+                #
+                #    The +99 rounds UP, so a small boost can never be swallowed:
+                #    10 at +10% must become 11, where truncation would leave it
+                #    at 10 and the knob would look broken at the low end.
+                #
+                #    NOT gated on the floor above. At knob steps 7-10 the pace
+                #    is pinned from the first level-up onwards, and freezing the
+                #    pay there too would turn the whole top of the dial into one
+                #    level-up followed by a flat grind.
+                points = (points * (100 + boost) + 99) // 100
 
         elif result == "wrong" or result == "miss":
             # 💔 Both cost a heart and both get the same feedback: pressing on a
