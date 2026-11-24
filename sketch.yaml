@@ -1,7 +1,22 @@
 # uploadmethod=picotool is required on this host: the core's default uploader
 # (uf2conv.py) deploys by copying to a *mounted* RPI-RP2 volume via udisksctl,
 # and there is no udisks2 daemon on this machine. picotool writes over raw USB.
-default_fqbn: rp2040:rp2040:rpipicow:uploadmethod=picotool
+default_fqbn: rp2040:rp2040:rpipico2w:uploadmethod=picotool
 profiles:
   pico:
-    fqbn: rp2040:rp2040:rpipicow:uploadmethod=picotool
+    fqbn: rp2040:rp2040:rpipico2w:uploadmethod=picotool
+    # No `libraries:` here, which means `--profile pico` cannot build any sketch
+    # that #includes ACROBOTIC_SSD1306.h - use plain `arduino-cli compile`,
+    # which takes default_fqbn above and the sketchbook libraries.
+    #
+    # Declaring the library is worse than leaving it out. A profile resolves
+    # only what it declares and downloads its own pristine copy, and upstream
+    # 1.0.1 does not compile: putChar() falls off the end of a non-void function
+    # and this core builds with -Werror=return-type. The copy in
+    # ~/Arduino/libraries carries a local one-line `return true;` fix, and that
+    # is the copy a non-profile build picks up.
+    #
+    # A `platforms:` block is no good either - it resolves the core from the
+    # DEFAULT package index, which does not carry rp2040:rp2040 (that comes from
+    # earlephilhower's additional URL), so the build dies with
+    # "Platform 'rp2040:rp2040@6.1.0' not found".
