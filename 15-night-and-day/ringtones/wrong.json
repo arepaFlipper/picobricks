@@ -1,0 +1,19 @@
+{
+  "title": "Wrong",
+  "description": "Two low beats for a lost heart - the red LED flicks once per note, so the note count IS the flick count",
+
+  "palette": {
+    "A#": [255,   0, 180],
+    "F":  [  0, 255,   0]
+  },
+
+  "pitches": {
+    "REST":  0,
+    "A#3": 233,
+    "F3":  175
+  },
+
+  "notes": [
+    ["A#3", 160], ["REST", 90], ["F3", 320]
+  ]
+}

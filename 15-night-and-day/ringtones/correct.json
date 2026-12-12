@@ -1,0 +1,18 @@
+{
+  "title": "Correct",
+  "description": "Mario coin - the two-note blip for a right choice",
+
+  "palette": {
+    "B": [150,   0, 255],
+    "E": [255, 200,   0]
+  },
+
+  "pitches": {
+    "B5":  988,
+    "E6": 1319
+  },
+
+  "notes": [
+    ["B5", 90], ["E6", 260]
+  ]
+}
